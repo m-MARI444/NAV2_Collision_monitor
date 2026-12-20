@@ -230,4 +230,4 @@ The zones around the robot and the data sources are the same as for the Collisio
 
 Detailed configuration parameters, their description and how to setup a Collision Detector could be found at its [Configuration Guide](https://docs.nav2.org/configuration/packages/collision_monitor/configuring-collision-detector-node.html).
 
-The `CollisionMonitor` node makes use of a [nav2_util::TwistSubscriber](../nav2_util/README.md#twist-publisher-and-twist-subscriber-for-commanded-velocities).
+The `CollisionMonitor` node makes use of a [nav2_util::TwistSubscriber](https://github.com/ros-navigation/navigation2/blob/098196f87958a6d36c872347c106d870bc5114d1/nav2_util/README.md#twist-publisher-and-twist-subscriber-for-commanded-velocities).
