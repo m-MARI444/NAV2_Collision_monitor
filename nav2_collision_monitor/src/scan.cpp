@@ -18,6 +18,7 @@
 #include <functional>
 
 #include "tf2/transform_datatypes.hpp"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "nav2_ros_common/validate_messages.hpp"
 #include "nav2_ros_common/transform_manager.hpp"
 
@@ -60,8 +61,39 @@ bool Scan::configure()
 
   std::string source_topic;
 
-  // Laser scanner has no own parameters
   getCommonParameters(source_topic);
+
+  const auto prefix = source_name_ + ".static_features.";
+  nav2::ParameterDescriptor descriptor;
+  descriptor.read_only = true;
+  feature_frame_.clear();
+  const auto segments = node->declare_or_get_parameter(
+    prefix + "segments", std::vector<double>{}, descriptor);
+  const auto poles = node->declare_or_get_parameter(
+    prefix + "poles", std::vector<double>{}, descriptor);
+  track_poles_ = !poles.empty();
+  static_features_ = StaticFeatures{};
+  if (!segments.empty() || track_poles_) {
+    feature_frame_ = node->declare_or_get_parameter(
+      prefix + "frame_id", std::string("map"), descriptor);
+    const double tolerance = node->declare_or_get_parameter(
+      prefix + "tolerance", 0.02, descriptor);
+    const double duration = node->declare_or_get_parameter(
+      prefix + "confirmation_time", 2.0, descriptor);
+    const double gap = node->declare_or_get_parameter(
+      prefix + "max_gap", 0.25, descriptor);
+    const double acquire = node->declare_or_get_parameter(
+      prefix + "pole_acquire_distance", 3.0, descriptor);
+    const int min_scans = node->declare_or_get_parameter(
+      prefix + "pole_min_scans", 10, descriptor);
+    if (feature_frame_.empty() || feature_frame_ == base_frame_id_ ||
+      !static_features_.configure(segments, tolerance, duration, gap) ||
+      (track_poles_ && !poles_.configure(poles, tolerance, duration, gap, acquire, min_scans)))
+    {
+      RCLCPP_ERROR(logger_, "[%s]: Invalid static feature configuration", source_name_.c_str());
+      return false;
+    }
+  }
 
   data_sub_ = node->create_subscription<sensor_msgs::msg::LaserScan>(
     source_topic,
@@ -69,6 +101,18 @@ bool Scan::configure()
     nav2::qos::SensorDataQoS());
 
   return true;
+}
+
+void Scan::deactivate()
+{
+  Source::deactivate();
+  resetTracking();
+}
+
+void Scan::resetTracking()
+{
+  static_features_.reset();
+  poles_.reset();
 }
 
 bool Scan::getSourceData(
@@ -81,12 +125,37 @@ bool Scan::getSourceData(
     return false;
   }
   if (!sourceValid(data_->header.stamp, curr_time)) {
+    resetTracking();
     return false;
   }
 
   tf2::Transform tf_transform;
   if (!getTransform(curr_time, data_->header, tf_transform)) {
+    resetTracking();
     return false;
+  }
+
+  // Use the original beam in the fixed frame at acquisition time. The base
+  // transform above may already compensate for motion since acquisition.
+  tf2::Transform to_feature;
+  bool track = false;
+  if (!feature_frame_.empty()) {
+    const rclcpp::Time stamp(data_->header.stamp);
+    if (static_features_.beginScan(stamp.nanoseconds(), curr_time.nanoseconds())) {
+      const auto transform = transform_manager_->getStampedTransform(
+        feature_frame_, data_->header.frame_id, stamp, 0.0);
+      if (transform && feature_frame_ != data_->header.frame_id) {
+        tf2::fromMsg(transform->transform, to_feature);
+        track = true;
+        if (track_poles_) {
+          const auto & origin = to_feature.getOrigin();
+          poles_.beginScan(stamp.nanoseconds(), origin.x(), origin.y());
+        }
+      }
+    }
+    if (!track) {
+      resetTracking();
+    }
   }
 
   // Calculate poses and refill data array
@@ -100,8 +169,12 @@ bool Scan::getSourceData(
         0.0);
       tf2::Vector3 p_v3_b = tf_transform * p_v3_s;
 
-      // Refill data array
       data.push_back({p_v3_b.x(), p_v3_b.y(), p_v3_b.z(), source_name_});
+      if (track) {
+        const auto fixed = to_feature * p_v3_s;
+        const bool pole = track_poles_ && poles_.observe(fixed.x(), fixed.y()) >= 1.0;
+        data.back().confirmed_static = static_features_.observe(fixed.x(), fixed.y()) || pole;
+      }
     }
     angle += data_->angle_increment;
   }

@@ -1,3 +1,7 @@
+# Fixed-frame scan feature tracking
+nav2_add_gtest(static_features_test static_features_test.cpp)
+target_link_libraries(static_features_test ${monitor_library_name})
+
 # Kinematics test
 nav2_add_gtest(kinematics_test kinematics_test.cpp)
 target_link_libraries(kinematics_test

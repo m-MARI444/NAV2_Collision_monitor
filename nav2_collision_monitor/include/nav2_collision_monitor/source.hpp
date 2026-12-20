@@ -91,9 +91,9 @@ public:
   void activate();
 
   /**
-   * @brief Deactivates the exclusion zone visualization publishers (if any)
+   * @brief Deactivate exclusion zone publishers and let sources clear observation history.
    */
-  void deactivate();
+  virtual void deactivate();
 
   /**
    * @brief Publishes the source's exclusion zones for visualization

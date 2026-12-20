@@ -61,6 +61,13 @@ Another common use case is self-filtering: masking out returns from parts of the
 A zone can be a polygon or a circle anchored to an arbitrary `frame_id` (e.g. `dock_link`), so it tracks that frame as the robot moves, with an optional height band for 3D sources. Two safety-relevant behaviors are worth noting: the filter is **fail-safe** (if the zone transform is unavailable, no points are removed, so protection is never silently lost), and each zone **inherits its source's `base_shift_correction` policy** so the mask and the points are always transformed under the same assumptions.
 
 
+#### Slow down near mapped features
+
+A laser scan can contain returns from a known pole and a passing obstacle in the
+same stop polygon. With [mapped features](#configure-the-scan-source-and-stop-polygon)
+enabled, the monitor can slow down for the pole and still stop for the other obstacle.
+See the [RViz example](#mapped-pole-simulation).
+
 ### Design
 
 The Collision Monitor is designed to operate below Nav2 as an independent safety node.
@@ -69,9 +76,45 @@ This acts as a filter on the `cmd_vel` topic coming out of the Controller Server
 The following diagram is showing the high-level design of Collision Monitor module. All shapes (`Polygon`, `Circle` and `VelocityPolygon`) are derived from base `Polygon` class, so without loss of generality we can call them as polygons. Subscribed footprint is also having the same properties as other polygons, but it is being obtained a footprint topic for the Approach Model.
 ![HLD.png](doc/HLD.png)
 
-`VelocityPolygon` can be configured with multiple sub polygons and can switch between them based on the velocity.
-![dexory_velocity_polygon.gif](doc/dexory_velocity_polygon.gif)
+`VelocityPolygon` switches between configured sub-polygons as the requested velocity changes.
 
+![Velocity polygon changing shape as the robot moves](doc/dexory_velocity_polygon.gif)
+
+#### Mapped feature tracking
+
+[`Scan`](src/scan.cpp) transforms lidar returns into the configured fixed frame at the
+scan timestamp. [`PoleTracker`](include/nav2_collision_monitor/pole_tracker.hpp) matches
+the visible surface of a surveyed pole. [`StaticFeatures`](include/nav2_collision_monitor/static_features.hpp)
+tracks individual patches along surveyed line segments. Each match sets
+`Point::confirmed_static` once it has enough observations.
+
+![Mapped feature tracking in Collision Monitor](doc/mapped_features.svg)
+
+[`Polygon::isTriggered`](src/polygon.cpp) counts unconfirmed points and confirmed points
+within `static_keep_distance`. A confirmed point farther away can still slow the robot.
+The nearest confirmed point inside the polygon determines the speed ratio. The distance
+is measured from the base frame origin in the XY plane.
+
+[`VelocityPolygon`](src/velocity_polygon.cpp) selects the shape and its distance limits
+from the incoming velocity. Each range inherits the parent settings. Setting
+`static_keep_distance` to zero in a range restores the normal point count and disables
+inherited slowdown for that range.
+
+#### Mapped pole simulation
+
+In the first pass the robot slows from 0.50 to 0.12 m/s beside the pole. In the second,
+the orange cylinder enters the same polygon. Its 19 returns trigger a stop while the
+33 pole returns stay outside the dashed 0.55 m limit. In the last pass the robot travels
+0.20 m closer to the pole and stops for the pole itself.
+
+[![RViz replay of a pole pass, a crossing obstacle and a close approach](doc/mapped_poles.gif)](doc/mapped_poles.mp4)
+
+The rectangle is green at the requested speed, yellow during slowdown and red at a stop.
+The speed under the robot is the commanded velocity. The colored grid around the pole
+is for visualization only.
+
+[Watch the MP4](doc/mapped_poles.mp4), [replay the Gazebo scans in RViz](test/poles/README.md#rviz-replay)
+or [check the same pass and crossing with the lifecycle node](test/poles/README.md#lifecycle-replay).
 
 ### Configuration
 
@@ -84,6 +127,74 @@ For `stop`, `slowdown`, and `limit` polygons, temporal debounce can be tuned wit
 
 A value of `1/1` behaves like the historical behavior (single-cycle trigger/release). In practice, values larger than `1` are recommended to reduce sensor noise flicker while keeping response times reasonable.
 
+#### Configure the scan source and stop polygon
+
+The [example configuration](test/poles/pole_monitor.yaml) uses a velocity polygon.
+Tracking is disabled by default. When enabled, the monitor requires both the
+confirmation time and the minimum number of distinct scans for each pole.
+Repeating a command against the same scan adds no evidence. Missing fixed-frame TF,
+stale scans, time reversal or a missed observation clear the affected history.
+Deactivating the node clears all feature confirmations. After reactivation a nearby
+pole counts toward a stop until the sensor can acquire it again from a distance.
+
+The following settings go under `ros__parameters`. Merge them into the existing source and
+polygon definitions. The example coordinates belong to the simulation. Survey features in
+the chosen fixed frame before using another map.
+
+```yaml
+static_recovery_acceleration: 0.5
+static_recovery_angular_acceleration: 1.0
+scan:
+  static_features:
+    frame_id: map
+    poles: [4.0, 0.72, 0.10, 7.0, -0.72, 0.10]  # x, y, radius per pole
+    # segments: [2.0, 1.0, 2.0, 4.0]            # x1, y1, x2, y2 per segment
+    tolerance: 0.02
+    confirmation_time: 2.0
+    max_gap: 0.25
+    pole_acquire_distance: 3.0
+    pole_min_scans: 10
+Stop:
+  action_type: stop
+  min_points: 3
+  static_keep_distance: 0.55
+  static_slowdown_distance: 1.75
+  static_min_speed_ratio: 0.20
+```
+
+Settings are read at configuration. All distance parameters use metres.
+
+| Scope | Parameter | Default | Meaning |
+|---|---|---|---|
+| Scan source | `static_features.frame_id` | `map` | Fixed frame for all marked features on this source. |
+| Scan source | `static_features.poles` | empty | Flat array of center X, center Y and radius triples. Radius must exceed tolerance. |
+| Scan source | `static_features.segments` | empty | Flat array of endpoint groups. Empty arrays for both feature types disable tracking. |
+| Scan source | `static_features.tolerance` | 0.02 | Radial error for poles. For lines, perpendicular error, patch length and maximum displacement from the first return. |
+| Scan source | `static_features.confirmation_time` | 2.0 s | Required span of matching processed scans. |
+| Scan source | `static_features.max_gap` | 0.25 s | Maximum age and gap between processed scan timestamps for matching. |
+| Scan source | `static_features.pole_acquire_distance` | 3.0 | Minimum sensor-to-center distance to start tracking a pole. |
+| Scan source | `static_features.pole_min_scans` | 10 | Required consecutive distinct scans for a pole, at least two. |
+| Polygon | `static_keep_distance` | 0.0 | Zero counts all returns. A positive value excludes confirmed returns beyond this distance from the normal trigger count. Must be zero for `approach`. |
+| Stop polygon | `static_slowdown_distance` | 0.0 | Zero disables progressive slowing. A positive value must exceed a positive `static_keep_distance`. |
+| Stop polygon | `static_min_speed_ratio` | 0.20 | Minimum moving fraction of the command during progressive slowing, strictly between 0 and 1. |
+| Monitor | `static_recovery_acceleration` | 0.5 m/s² | Positive bound on increases in linear speed after a static slowdown. |
+| Monitor | `static_recovery_angular_acceleration` | 1.0 rad/s² | Positive bound on increases in angular speed during recovery. |
+
+The slowdown ratio increases linearly from `static_min_speed_ratio` at the inner
+distance to 1 at the outer distance. For a 0.50 m/s request the settings above give
+0.30 m/s at 1.15 m and 0.15 m/s at 0.70 m. At or below 0.55 m the point also counts
+toward `min_points`. A triggered or held stop takes priority.
+
+After a static slowdown, [`StaticRecovery`](include/nav2_collision_monitor/static_slowdown.hpp)
+limits increases in linear and angular speed across velocity ranges. It scales the
+command components together and caps elapsed time at 0.1 s per update. A lower
+command or stop takes effect immediately. Disabling or deactivating the monitor
+resets recovery.
+
+A new surface within the matching tolerance can look like the mapped feature.
+Localization error and motion during a scan can also affect matching. Allow for
+the footprint and braking distance when choosing limits. Keep a separate unfiltered
+stop zone. Source exclusion zones remove points before the polygon checks.
 
 ### Metrics
 
