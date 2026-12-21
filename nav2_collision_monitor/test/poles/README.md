@@ -142,6 +142,16 @@ stay closed. From the repository root, with the install space sourced, run
 python3 nav2_collision_monitor/test/poles/lifecycle_check.py pole-results/simulated_bag
 ```
 
+To repeat the check through the file loader, pass the example survey as the second
+argument. You can also use a file saved by the [RViz editor](../../README.md#mark-features-in-rviz)
+with the same pole coordinates, radii and frame. The script replaces the inline poles
+in the test configuration before starting the node.
+
+```bash
+python3 nav2_collision_monitor/test/poles/lifecycle_check.py pole-results/simulated_bag \
+  nav2_collision_monitor/test/poles/static_features.yaml
+```
+
 The script starts the installed executable in a private ROS namespace, remaps TF and
 the simulation clock, and calls the lifecycle services. It checks that the inactive node
 publishes no commands. While active, it compares every stamped output with the bag

@@ -461,6 +461,7 @@ public:
 
 protected:
   // Data sources creation routine
+  bool configureScan(bool base_shift_correction = true);
   void createSources(const bool base_shift_correction = true);
 
   // Populate TF chains synchronously without a listener thread
@@ -508,7 +509,7 @@ Tester::~Tester()
   transform_manager_.reset();
 }
 
-void Tester::createSources(const bool base_shift_correction)
+bool Tester::configureScan(bool base_shift_correction)
 {
   // Create Scan object
   test_node_->declare_parameter(
@@ -518,7 +519,12 @@ void Tester::createSources(const bool base_shift_correction)
     test_node_, SCAN_NAME, transform_manager_,
     BASE_FRAME_ID, GLOBAL_FRAME_ID,
     TRANSFORM_TOLERANCE, DATA_TIMEOUT, base_shift_correction);
-  scan_->configure();
+  return scan_->configure();
+}
+
+void Tester::createSources(const bool base_shift_correction)
+{
+  ASSERT_TRUE(configureScan(base_shift_correction));
 
   // Create PointCloud object
   test_node_->declare_parameter(
@@ -726,6 +732,36 @@ void Tester::checkRange(const std::vector<nav2_collision_monitor::Point> & data)
 void Tester::checkPolygon(const std::vector<nav2_collision_monitor::Point> & data)
 {
   ASSERT_EQ(data.size(), 84u);
+}
+
+TEST_F(Tester, loadSurveyFromFile)
+{
+  const auto prefix = std::string(SCAN_NAME) + ".static_features.";
+  test_node_->declare_parameter(prefix + "file", std::string(TEST_FEATURE_FILE));
+  EXPECT_TRUE(configureScan());
+}
+
+TEST_F(Tester, rejectMissingSurvey)
+{
+  const auto prefix = std::string(SCAN_NAME) + ".static_features.";
+  test_node_->declare_parameter(prefix + "file", std::string(TEST_FEATURE_FILE) + ".missing");
+  EXPECT_FALSE(configureScan());
+}
+
+TEST_F(Tester, rejectWrongSurveyFrame)
+{
+  const auto prefix = std::string(SCAN_NAME) + ".static_features.";
+  test_node_->declare_parameter(prefix + "file", std::string(TEST_FEATURE_FILE));
+  test_node_->declare_parameter(prefix + "frame_id", std::string("other_map"));
+  EXPECT_FALSE(configureScan());
+}
+
+TEST_F(Tester, rejectConflictingSurvey)
+{
+  const auto prefix = std::string(SCAN_NAME) + ".static_features.";
+  test_node_->declare_parameter(prefix + "file", std::string(TEST_FEATURE_FILE));
+  test_node_->declare_parameter(prefix + "segments", std::vector<double>{0.1, 0.1, 1.0, 1.0});
+  EXPECT_FALSE(configureScan());
 }
 
 TEST_F(Tester, staticFeatureWhileBaseMoves)

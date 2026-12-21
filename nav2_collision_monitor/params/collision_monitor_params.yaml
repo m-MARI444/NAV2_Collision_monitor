@@ -104,6 +104,7 @@ collision_monitor:
       topic: "scan"
       # static_features:
       #   frame_id: map
+      #   file: ""      # RViz geometry file. Leave empty for inline poles and segments.
       #   poles: []     # Flat list of surveyed x, y, radius triples
       #   segments: []  # Flat list of surveyed x1, y1, x2, y2 groups
       #   tolerance: 0.02

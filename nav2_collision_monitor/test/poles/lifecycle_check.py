@@ -175,12 +175,16 @@ def verify(node, frames):
     transition('finalized', Transition.TRANSITION_UNCONFIGURED_SHUTDOWN)
 
 
-def main(bag):
+def main(bag, feature_file=None):
     """Launch with the example YAML and isolate all replay topics in a private namespace."""
     package = 'nav2_collision_monitor'
     exe = Path(get_package_prefix(package)) / 'lib' / package / 'collision_monitor'
     namespace = f'/pole_check_{os.getpid()}'
     config = yaml.safe_load(Path(__file__).with_name('pole_monitor.yaml').read_text())
+    if feature_file is not None:
+        features = config['collision_monitor']['ros__parameters']['scan']['static_features']
+        features.pop('poles')
+        features['file'] = str(Path(feature_file).resolve(strict=True))
     frames = list(read_frames(bag))
     if len(frames) != 1253:
         raise ValueError('Expected the pass and crossing bag from bag_check.py')
@@ -213,4 +217,4 @@ def main(bag):
 
 
 if __name__ == '__main__':
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), *sys.argv[2:])

@@ -66,7 +66,7 @@ A zone can be a polygon or a circle anchored to an arbitrary `frame_id` (e.g. `d
 A laser scan can contain returns from a known pole and a passing obstacle in the
 same stop polygon. With [mapped features](#configure-the-scan-source-and-stop-polygon)
 enabled, the monitor can slow down for the pole and still stop for the other obstacle.
-See the [RViz example](#mapped-pole-simulation).
+See the [RViz example](#mapped-pole-simulation) or [mark features on your map](#mark-features-in-rviz).
 
 ### Design
 
@@ -127,6 +127,51 @@ For `stop`, `slowdown`, and `limit` polygons, temporal debounce can be tuned wit
 
 A value of `1/1` behaves like the historical behavior (single-cycle trigger/release). In practice, values larger than `1` are recommended to reduce sensor noise flicker while keeping response times reasonable.
 
+#### Mark features in RViz
+
+With the map server publishing `map`, open the [editor configuration](../nav2_rviz_plugins/rviz/static_features.rviz)
+from a workspace containing both updated packages.
+
+```bash
+rviz2 -d "$(ros2 pkg prefix --share nav2_rviz_plugins)/rviz/static_features.rviz"
+```
+
+![Three surveyed poles and a wall in the RViz Static Features panel](doc/static_feature_editor.png)
+
+1. Check the RViz fixed frame and the map. Select **Pole**, set the radius in metres
+   and click each centre. The panel draws the poles in orange.
+2. Select **Wall** and click two endpoints for each line. A completed wall appears
+   in cyan. Switch to **View only** to cancel an unfinished line.
+3. Double-click a row to correct the coordinates or radius using surveyed measurements.
+   Use **Remove selected** to delete a feature. A pole's radius must exceed the scan
+   source's matching tolerance.
+4. Choose **Save as…** and save `static_features.yaml` alongside the map.
+   **Open…** reloads the survey for editing. The panel leaves the map image and
+   map server YAML unchanged.
+
+For an existing RViz layout, add the **nav2_rviz_plugins/Static Features** panel.
+Use the **Publish Point** tool on `clicked_point` with **Single click** off and a
+**MarkerArray** display on `static_feature_preview` with transient local durability.
+
+Set the path in the monitor's scan parameters, under `ros__parameters`. Keep the
+[polygon and timing settings](#configure-the-scan-source-and-stop-polygon) and
+remove inline `poles` and `segments` from this source.
+
+```yaml
+scan:
+  type: scan
+  topic: scan
+  static_features:
+    frame_id: map
+    file: /absolute/path/to/static_features.yaml
+```
+
+The monitor reads the [survey file](test/poles/static_features.yaml) during
+configuration. Restart or clean up and reconfigure the node after saving changes.
+Configuration fails for unreadable files, invalid geometry, a frame mismatch or
+conflicting inline coordinates. Check the survey when switching maps, even if both
+maps use the frame name `map`.
+
 #### Configure the scan source and stop polygon
 
 The [example configuration](test/poles/pole_monitor.yaml) uses a velocity polygon.
@@ -167,8 +212,9 @@ Settings are read at configuration. All distance parameters use metres.
 | Scope | Parameter | Default | Meaning |
 |---|---|---|---|
 | Scan source | `static_features.frame_id` | `map` | Fixed frame for all marked features on this source. |
+| Scan source | `static_features.file` | empty | Path to a survey YAML containing `frame_id` and at least one pole or segment. |
 | Scan source | `static_features.poles` | empty | Flat array of center X, center Y and radius triples. Radius must exceed tolerance. |
-| Scan source | `static_features.segments` | empty | Flat array of endpoint groups. Empty arrays for both feature types disable tracking. |
+| Scan source | `static_features.segments` | empty | Flat array of endpoint groups. Tracking is off when the file path and both arrays are empty. |
 | Scan source | `static_features.tolerance` | 0.02 | Radial error for poles. For lines, perpendicular error, patch length and maximum displacement from the first return. |
 | Scan source | `static_features.confirmation_time` | 2.0 s | Required span of matching processed scans. |
 | Scan source | `static_features.max_gap` | 0.25 s | Maximum age and gap between processed scan timestamps for matching. |

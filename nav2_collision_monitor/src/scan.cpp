@@ -15,8 +15,11 @@
 #include "nav2_collision_monitor/scan.hpp"
 
 #include <cmath>
+#include <exception>
 #include <functional>
+#include <utility>
 
+#include "nav2_collision_monitor/static_feature_map.hpp"
 #include "tf2/transform_datatypes.hpp"
 #include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
 #include "nav2_ros_common/validate_messages.hpp"
@@ -67,15 +70,41 @@ bool Scan::configure()
   nav2::ParameterDescriptor descriptor;
   descriptor.read_only = true;
   feature_frame_.clear();
-  const auto segments = node->declare_or_get_parameter(
+  auto segments = node->declare_or_get_parameter(
     prefix + "segments", std::vector<double>{}, descriptor);
-  const auto poles = node->declare_or_get_parameter(
+  auto poles = node->declare_or_get_parameter(
     prefix + "poles", std::vector<double>{}, descriptor);
-  track_poles_ = !poles.empty();
+  const auto file = node->declare_or_get_parameter(prefix + "file", std::string{}, descriptor);
+  track_poles_ = false;
   static_features_ = StaticFeatures{};
-  if (!segments.empty() || track_poles_) {
+  if (!file.empty() || !segments.empty() || !poles.empty()) {
     feature_frame_ = node->declare_or_get_parameter(
       prefix + "frame_id", std::string("map"), descriptor);
+    if (!file.empty()) {
+      if (!poles.empty() || !segments.empty()) {
+        RCLCPP_ERROR(
+          logger_, "[%s]: Choose either a static feature file or inline geometry",
+          source_name_.c_str());
+        return false;
+      }
+      try {
+        auto map = StaticFeatureMap::load(file);
+        if (map.frame_id != feature_frame_) {
+          RCLCPP_ERROR(
+            logger_, "[%s]: Feature file frame '%s' differs from configured frame '%s'",
+            source_name_.c_str(), map.frame_id.c_str(), feature_frame_.c_str());
+          return false;
+        }
+        poles = std::move(map.poles);
+        segments = std::move(map.segments);
+      } catch (const std::exception & error) {
+        RCLCPP_ERROR(
+          logger_, "[%s]: Failed to read %s: %s", source_name_.c_str(), file.c_str(),
+          error.what());
+        return false;
+      }
+    }
+    track_poles_ = !poles.empty();
     const double tolerance = node->declare_or_get_parameter(
       prefix + "tolerance", 0.02, descriptor);
     const double duration = node->declare_or_get_parameter(
